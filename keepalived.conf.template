@@ -1,0 +1,49 @@
+# Keepalived config template — copy for each node and replace placeholders.
+# Same virtual_router_id and auth_pass on ALL nodes; state/priority/unicast_src_ip/unicast_peer differ per node.
+#
+# Placeholders:
+#   ROUTER_ID     — unique per node (e.g. NODE1, NODE2)
+#   STATE         — MASTER or BACKUP
+#   INTERFACE     — e.g. eth0 (where VIP will be added)
+#   PRIORITY      — higher = MASTER (e.g. 150 / 140)
+#   MY_IP         — this node's real IP
+#   PEER_IP       — other node IP (for 2 nodes); for 3+ add more lines in unicast_peer { }
+#   AUTH_PASS     — same password on all nodes
+#   VIP_ADDRESS   — your Virtual IP (will get /32 in config)
+
+global_defs {
+  router_id ROUTER_ID
+}
+
+vrrp_script chk_script {
+  script "/etc/keepalived/check_script.sh"
+  interval 2
+  timeout 1
+  fall 2
+  rise 2
+}
+
+vrrp_instance VI_1 {
+  state STATE
+  interface INTERFACE
+  virtual_router_id 51
+  priority PRIORITY
+  advert_int 1
+  unicast_src_ip MY_IP
+  unicast_peer {
+    PEER_IP
+  }
+
+  authentication {
+    auth_type PASS
+    auth_pass AUTH_PASS
+  }
+
+  virtual_ipaddress {
+    VIP_ADDRESS/32
+  }
+
+  track_script {
+    chk_script
+  }
+}

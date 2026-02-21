@@ -1,0 +1,26 @@
+# Run Keepalived in Docker (host network so VIP is on the host).
+# Copy to a dir that also contains keepalived.conf and check_script.sh.
+# Replace /path/to/keepalived with the actual path (e.g. /home/user/keepalived).
+#
+# Usage:
+#   mkdir -p /home/user/keepalived
+#   cp keepalived.conf check_script.sh docker-compose.yml /home/user/keepalived/
+#   cd /home/user/keepalived && docker compose up -d
+
+services:
+  keepalived:
+    image: arcts/keepalived:latest
+    container_name: keepalived
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - NET_BROADCAST
+      - NET_RAW
+      - SYS_TIME
+      - SYS_RESOURCE
+    volumes:
+      - /path/to/keepalived/keepalived.conf:/etc/keepalived/keepalived.conf:ro
+      - /path/to/keepalived/check_script.sh:/etc/keepalived/check_script.sh:ro
+    command: ["/usr/sbin/keepalived", "-n", "-l", "-D", "-f", "/etc/keepalived/keepalived.conf"]

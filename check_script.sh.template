@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Keepalived health check: exit 0 = OK (may hold VIP), non-zero = FAIL (release VIP).
+# Copy to e.g. /etc/keepalived/check_script.sh and chmod +x.
+#
+# Default: always OK — failover is by VRRP heartbeat only (MASTER gone = BACKUP takes over).
+# Customize: e.g. curl your API; if it fails, exit 1 so VIP moves to the other node.
+
+exit 0
