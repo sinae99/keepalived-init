@@ -3,6 +3,8 @@
 **Full path to this doc:** `Keepalived/I-NEED-A-VIP-WHAT-TO-DO.md`  
 **This folder (`Keepalived/`) is the source of truth for VIP setup with Keepalived.**
 
+This guide is **universal**: it works for **2 nodes or more** (3, 4, …). Two-node setups are just one example; the same rules and config apply to any number of nodes.
+
 ---
 
 ## 1. What is a VIP and why do I need it?
@@ -13,7 +15,7 @@ A **Virtual IP (VIP)** is a single IP address that clients use to reach a servic
 - High availability: one IP for your API, database, or app; when the current host dies, another takes over the IP.
 - No DNS or client changes: clients always use the VIP; only the backend that holds it changes.
 
-**You need a VIP when:** You have two (or more) servers and want one stable IP that always points to a working server, with automatic failover.
+**You need a VIP when:** You have two or more servers and want one stable IP that always points to a working server, with automatic failover. The number of nodes can be 2, 3, 4, or more.
 
 ---
 
@@ -27,7 +29,7 @@ A **Virtual IP (VIP)** is a single IP address that clients use to reach a servic
   - **BACKUP** — does not hold the VIP; takes over if the MASTER disappears or fails its health check.
 - They send small “advertisements” (heartbeats). If the MASTER stops sending them or fails a check, a BACKUP with the next-highest **priority** becomes the new MASTER and takes the VIP.
 
-So: you run Keepalived on each machine with the **same VIP** and **same virtual_router_id**; each node has a different **priority** and **state** (one MASTER, rest BACKUP). The VIP floats to the MASTER; when that node fails, it floats to the next BACKUP.
+So: you run Keepalived on **every** machine with the **same VIP** and **same virtual_router_id**; each node has a different **priority** and **state** (one MASTER, all others BACKUP). The VIP floats to the MASTER; when that node fails, it floats to the BACKUP with the next-highest priority. Works the same for 2 nodes or 10.
 
 ---
 
@@ -39,16 +41,22 @@ So: you run Keepalived on each machine with the **same VIP** and **same virtual_
 |------|---------|--------|
 | Node 1 IP | `192.168.10.6` | Real interface IP on machine 1 |
 | Node 2 IP | `192.168.10.10` | Real interface IP on machine 2 |
-| **VIP** | `192.168.10.50` | Must be in the **same subnet** as the nodes and **not** used by any other device |
+| … | … | Add one row per node (Node 3, 4, …) |
+| **VIP** | `192.168.10.50` | Must be in the **same subnet** as all nodes and **not** used by any other device |
 
-- All three must be on the same L2 segment (same subnet/VLAN).
+- **All node IPs and the VIP** must be on the same L2 segment (same subnet/VLAN).
 - The VIP is only configured by Keepalived on the current MASTER; no static assignment elsewhere.
+- Works for **any number of nodes** (2, 3, 4, …).
 
 ### Step 2 — Choose which node is preferred (MASTER)
 
-- The node that should hold the VIP when both are healthy = **MASTER**, higher **priority** (e.g. 150).
-- The other = **BACKUP**, lower priority (e.g. 140).
-- If you have more nodes, order them by priority (e.g. 150, 140, 130); highest = MASTER, others BACKUP.
+- **One** node should hold the VIP when everyone is healthy → that one is **MASTER** with the **highest priority** (e.g. 150).
+- **All other** nodes are **BACKUP** with **lower priorities** (e.g. 140, 130, 120, …).
+- Order by preference: 1st choice = highest priority, 2nd = next, etc.  
+  Examples:  
+  - 2 nodes: MASTER 150, BACKUP 140.  
+  - 3 nodes: MASTER 150, BACKUP 140, BACKUP 130.  
+  - 4+ nodes: same idea — one highest, then descending.
 
 ### Step 3 — Install Keepalived on each node
 
@@ -75,20 +83,21 @@ So: you run Keepalived on each machine with the **same VIP** and **same virtual_
 ### Step 5 — Write `keepalived.conf` for each node
 
 - Use the template in this folder: **`Keepalived/keepalived.conf.template`**.
-- Replace every placeholder with your values:
-  - `ROUTER_ID` — unique per node (e.g. `NODE1`, `NODE2`).
-  - `STATE` — `MASTER` on the preferred node, `BACKUP` on the others.
+- **Copy the template once per node** and replace placeholders with that node’s values:
+  - `ROUTER_ID` — unique per node (e.g. `NODE1`, `NODE2`, `NODE3`, …).
+  - `STATE` — `MASTER` on the preferred node, `BACKUP` on all others.
   - `INTERFACE` — the interface from Step 4 (e.g. `eth0`).
-  - `PRIORITY` — higher = MASTER (e.g. 150 / 140).
-  - `MY_IP` — this node’s real IP.
-  - `PEER_IP` — the other node’s IP (for 2 nodes); for 3+ nodes, list all other IPs in `unicast_peer { }`.
-  - `AUTH_PASS` — same password on all nodes (VRRP authentication).
-  - `VIP_ADDRESS` — your chosen VIP (no /32 in the template; we add /32 in config).
+  - `PRIORITY` — higher = preferred; one MASTER (e.g. 150), rest BACKUP (140, 130, …).
+  - `MY_IP` — **this** node’s real IP.
+  - **`unicast_peer`** — list **every other node’s IP**, one per line. Do **not** include this node’s IP.  
+    - 2 nodes: one line (the other node).  
+    - 3 nodes: two lines (the other two).  
+    - N nodes: N−1 lines (all nodes except this one).
+  - `AUTH_PASS` — same password on **all** nodes (VRRP authentication).
+  - `VIP_ADDRESS` — your chosen VIP (template adds /32 in config).
 
-- **Important:**  
-  - `virtual_router_id` must be **the same** on all nodes (e.g. 51).  
-  - `auth_pass` must be **the same** on all nodes.  
-  - Only `state`, `priority`, `unicast_src_ip`, and `router_id` differ per node.
+- **Same on every node:** `virtual_router_id`, `auth_pass`, `virtual_ipaddress`, script path, `interface` (if same on all).  
+- **Different per node:** `router_id`, `state`, `priority`, `unicast_src_ip`, and the list of IPs in `unicast_peer`.
 
 ### Step 6 — Optional: health check script
 
@@ -181,14 +190,16 @@ vrrp_instance VI_1 {
 - **priority** — Higher = more likely to be MASTER (e.g. 150 for MASTER, 140 for BACKUP).
 - **advert_int** — Seconds between VRRP advertisements (e.g. 1).
 - **unicast_src_ip** — **This node’s** real IP. Required when using unicast.
-- **unicast_peer** — IP(s) of the **other** node(s). No multicast; only these peers get VRRP messages. List every other node’s IP.
+- **unicast_peer** — IP(s) of **all other** nodes (every node except this one). One line per peer. 2 nodes = 1 line; 3 nodes = 2 lines; N nodes = N−1 lines. No multicast; only these peers get VRRP messages.
 - **authentication** — `auth_type PASS` and same `auth_pass` on all nodes (prevents rogue VRRP).
 - **virtual_ipaddress** — Your VIP with `/32` (single host). Same on all nodes.
 - **track_script** — (Optional) Run the named `vrrp_script`; if it fails, this node drops the VIP so a BACKUP can take it.
 
 ---
 
-## 5. Example: full Keepalived config (2 nodes)
+## 5. Examples: full Keepalived config (2 nodes and 3 nodes)
+
+### 5a. Two nodes
 
 **Node 1 (192.168.10.6) — MASTER, priority 150**
 
@@ -230,15 +241,38 @@ vrrp_instance VI_1 {
 
 **Node 2 (192.168.10.10) — BACKUP, priority 140**
 
-Same as above, but change:
+Same as above, but change only these per-node values:
 
 - `router_id NODE2`
 - `state BACKUP`
 - `priority 140`
 - `unicast_src_ip 192.168.10.10`
-- `unicast_peer { 192.168.10.6 }`
+- `unicast_peer { 192.168.10.6 }` (the other node’s IP)
 
-Everything else (virtual_router_id, auth_pass, virtual_ipaddress, script path) must be identical.
+Everything else (virtual_router_id, auth_pass, virtual_ipaddress, script path) must be identical on both nodes.
+
+---
+
+### 5b. Three nodes (same idea for 4+)
+
+**Node 1 (192.168.10.6) — MASTER, priority 150**
+
+- `unicast_src_ip 192.168.10.6`
+- `unicast_peer {` two lines: `192.168.10.10` and `192.168.10.12` (both other nodes)
+
+**Node 2 (192.168.10.10) — BACKUP, priority 140**
+
+- `router_id NODE2`, `state BACKUP`, `priority 140`
+- `unicast_src_ip 192.168.10.10`
+- `unicast_peer {` two lines: `192.168.10.6` and `192.168.10.12`
+
+**Node 3 (192.168.10.12) — BACKUP, priority 130**
+
+- `router_id NODE3`, `state BACKUP`, `priority 130`
+- `unicast_src_ip 192.168.10.12`
+- `unicast_peer {` two lines: `192.168.10.6` and `192.168.10.10`
+
+Rule: on each node, **unicast_peer** lists **every other node’s IP**, one per line; never include this node’s IP. Same **virtual_router_id**, **auth_pass**, **VIP**, and **interface** on all. For 4+ nodes, add one line per extra node in **unicast_peer** and assign the next lower priority (e.g. 120, 110, …).
 
 ---
 
@@ -246,23 +280,23 @@ Everything else (virtual_router_id, auth_pass, virtual_ipaddress, script path) m
 
 | File | Purpose |
 |------|--------|
-| **keepalived.conf.template** | Copy and replace placeholders for each node. |
+| **keepalived.conf.template** | Copy **once per node**; replace placeholders. **unicast_peer**: one line per *other* node (2 nodes → 1 line, 3 → 2 lines, N → N−1 lines). Same template for any number of nodes. |
 | **check_script.sh.template** | Optional health check; exit 0 = OK. Customize (e.g. curl your API). |
 | **docker-compose.yml.template** | Run Keepalived in Docker (arcts/keepalived:latest). Adjust paths and image if needed. |
 
-Use these as the source of truth; copy out of this folder and edit for your environment (no Cursor or automation required).
+Use these as the source of truth; copy out of this folder and edit for your environment (no Cursor or automation required). Works for 2 or more nodes.
 
 ---
 
 ## 7. Quick reference: “I need a VIP” checklist
 
-1. Choose **VIP** in the same subnet as the nodes; ensure it’s free.
-2. Decide **MASTER** (higher priority) and **BACKUP(s)** (lower priorities).
-3. Install Keepalived (Docker or system package) on every node.
+1. Choose **VIP** in the same subnet as all nodes; ensure it’s free.
+2. Decide **one MASTER** (highest priority) and **all others BACKUP** (lower priorities). Works for 2, 3, 4, or more nodes.
+3. Install Keepalived (Docker or system package) on **every** node.
 4. Detect **interface** (e.g. `eth0`) and use it in config.
-5. For each node: copy **keepalived.conf.template**, fill in **ROUTER_ID**, **STATE**, **PRIORITY**, **MY_IP**, **PEER_IP(s)**, **AUTH_PASS**, **VIP**, **INTERFACE**; keep **virtual_router_id** and **auth_pass** the same everywhere.
+5. For **each** node: copy **keepalived.conf.template**, fill in **ROUTER_ID**, **STATE**, **PRIORITY**, **MY_IP**, and **unicast_peer** (list **every other node’s IP**, one per line; N nodes → N−1 peer lines). Use the same **AUTH_PASS**, **VIP**, **INTERFACE**, and **virtual_router_id** on all nodes.
 6. (Optional) Deploy **check_script.sh** and reference it in **vrrp_script** / **track_script**.
 7. Start Keepalived on all nodes (compose or systemd).
-8. Verify: `ip addr` on MASTER shows VIP; ping VIP from elsewhere; test failover by stopping Keepalived on MASTER.
+8. Verify: `ip addr` on MASTER shows VIP; ping VIP from elsewhere; test failover by stopping Keepalived on MASTER (VIP should move to next-highest priority BACKUP).
 
-This document and the templates in **Keepalived/** are the single source of truth for “I need a VIP, what to do?” — you can follow them without Cursor or any other tool.
+This document and the templates in **Keepalived/** are the single source of truth for “I need a VIP, what to do?” — universal for 2 or more nodes, no Cursor or other tool required.

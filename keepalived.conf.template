@@ -1,15 +1,20 @@
-# Keepalived config template — copy for each node and replace placeholders.
-# Same virtual_router_id and auth_pass on ALL nodes; state/priority/unicast_src_ip/unicast_peer differ per node.
+# Keepalived config template — copy once PER NODE and replace placeholders.
+# Works for 2, 3, 4, or more nodes. Same virtual_router_id and auth_pass on ALL nodes.
+# Per-node: state, priority, unicast_src_ip, router_id, and the list in unicast_peer.
 #
 # Placeholders:
-#   ROUTER_ID     — unique per node (e.g. NODE1, NODE2)
-#   STATE         — MASTER or BACKUP
+#   ROUTER_ID     — unique per node (e.g. NODE1, NODE2, NODE3, ...)
+#   STATE         — MASTER (one node) or BACKUP (all others)
 #   INTERFACE     — e.g. eth0 (where VIP will be added)
-#   PRIORITY      — higher = MASTER (e.g. 150 / 140)
+#   PRIORITY      — higher = preferred; e.g. MASTER 150, BACKUP 140, 130, 120, ...
 #   MY_IP         — this node's real IP
-#   PEER_IP       — other node IP (for 2 nodes); for 3+ add more lines in unicast_peer { }
 #   AUTH_PASS     — same password on all nodes
 #   VIP_ADDRESS   — your Virtual IP (will get /32 in config)
+#
+# unicast_peer: list EVERY OTHER node's IP (one per line). Do NOT include this node's IP.
+#   - 2 nodes: 1 line (the other node)
+#   - 3 nodes: 2 lines (the other two)
+#   - N nodes: N-1 lines (all nodes except this one)
 
 global_defs {
   router_id ROUTER_ID
@@ -31,7 +36,10 @@ vrrp_instance VI_1 {
   advert_int 1
   unicast_src_ip MY_IP
   unicast_peer {
-    PEER_IP
+    PEER_IP_1
+    PEER_IP_2
+    # PEER_IP_3
+    # ... add one line per other node (remove or uncomment as needed)
   }
 
   authentication {
